@@ -6,6 +6,8 @@
 
 Nostr-native crawler that discovers L402 and x402 paid APIs and publishes [kind 31402](https://github.com/forgesworn/402-announce) events for decentralised service discovery.
 
+**Needs:** Node.js 20+, run from a checkout (not on npm). Internet access, Nostr relays and an INDEXER_SECRET_KEY. No money. A GitHub token only for the optional GitHub scanner.
+
 ## What it does
 
 The indexer finds paid APIs across multiple channels and announces them on Nostr so clients like [402-mcp](https://github.com/forgesworn/402-mcp) and the [402.pub](https://402.pub) directory can discover them.
