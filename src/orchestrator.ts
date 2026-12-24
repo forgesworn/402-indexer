@@ -10,7 +10,7 @@ import { StateStore } from './health/state-store.js'
 import { runHealthChecks } from './health/health-checker.js'
 import { determineStatus, shouldDelist } from './health/lifecycle.js'
 import { buildServiceEvent } from './publisher/event-builder.js'
-import { publishEvent, deleteEvent } from './publisher/relay-publisher.js'
+import { RelaySession, deleteEvent, describeFailures } from './publisher/relay-publisher.js'
 import { KIND_COMMUNITY_SUGGESTION } from './types.js'
 import type { DiscoveredService } from './types.js'
 import { Relay } from 'nostr-tools/relay'
@@ -18,6 +18,9 @@ import { verifyEvent, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { hexToBytes } from './utils.js'
 import { parseServiceEvent } from './event-parser.js'
+
+// Minimum time between events sent to the same relays in one run.
+const PUBLISH_GAP_MS = 1_000
 
 /**
  * Schedule a task to run immediately, then at a fixed interval.
@@ -102,29 +105,34 @@ async function main(): Promise<void> {
     console.log(`[active-prober] probing ${probeList.size} URLs...`)
     const results = await probeUrls([...probeList], config.userAgent)
 
-    for (const result of results) {
-      if (!result.is402) continue
+    const session = new RelaySession(config.publishRelays, PUBLISH_GAP_MS)
+    try {
+      for (const result of results) {
+        if (!result.is402) continue
 
-      const identifier = identifierFromUrl(result.url)
-      const service: DiscoveredService = {
-        identifier,
-        name: new URL(result.url).hostname,
-        about: `402 service discovered at ${result.url}`,
-        urls: [result.url],
-        paymentMethods: result.paymentMethods,
-        pricing: result.pricing,
-        source: 'crawl',
-        verified: new Date().toISOString(),
-        status: 'active',
+        const identifier = identifierFromUrl(result.url)
+        const service: DiscoveredService = {
+          identifier,
+          name: new URL(result.url).hostname,
+          about: `402 service discovered at ${result.url}`,
+          urls: [result.url],
+          paymentMethods: result.paymentMethods,
+          pricing: result.pricing,
+          source: 'crawl',
+          verified: new Date().toISOString(),
+          status: 'active',
+        }
+
+        const event = buildServiceEvent(config.secretKey, service)
+        const pubResult = await session.publish(event)
+        console.log(`[active-prober] published ${identifier} (${result.detectionMethod ?? 'unknown'}): ${pubResult.accepted} accepted, ${pubResult.failed} failed${describeFailures(pubResult)}`)
+
+        indexedServices.set(identifier, service)
+        indexerEventIds.set(identifier, event.id)
+        store.recordSuccess(identifier)
       }
-
-      const event = buildServiceEvent(config.secretKey, service)
-      const pubResult = await publishEvent(event, config.publishRelays)
-      console.log(`[active-prober] published ${identifier} (${result.detectionMethod ?? 'unknown'}): ${pubResult.accepted} accepted, ${pubResult.failed} failed`)
-
-      indexedServices.set(identifier, service)
-      indexerEventIds.set(identifier, event.id)
-      store.recordSuccess(identifier)
+    } finally {
+      await session.close()
     }
 
     store.save()
@@ -165,9 +173,14 @@ async function main(): Promise<void> {
 
     // Check for indexer events superseded by operator self-announcements
     const superseded = findSupersededIndexerEvents(events, indexerPubkey)
-    for (const sup of superseded) {
-      console.log(`[nostr-aggregator] deleting superseded indexer event ${sup.id}`)
-      await deleteEvent(config.secretKey, sup.id, config.publishRelays)
+    const session = new RelaySession(config.publishRelays, PUBLISH_GAP_MS)
+    try {
+      for (const sup of superseded) {
+        const delResult = await deleteEvent(config.secretKey, sup.id, session)
+        console.log(`[nostr-aggregator] deleted superseded indexer event ${sup.id}: ${delResult.accepted} accepted, ${delResult.failed} failed${describeFailures(delResult)}`)
+      }
+    } finally {
+      await session.close()
     }
   }, config.probeIntervalMs)
 
@@ -207,30 +220,37 @@ async function main(): Promise<void> {
     await runHealthChecks(services, store, config.userAgent)
 
     // Apply lifecycle transitions
-    for (const [id, service] of indexedServices) {
-      const entry = store.get(id)
-      if (!entry) continue
+    const session = new RelaySession(config.publishRelays, PUBLISH_GAP_MS)
+    try {
+      for (const [id, service] of indexedServices) {
+        const entry = store.get(id)
+        if (!entry) continue
 
-      const newStatus = determineStatus(entry)
-      if (newStatus !== service.status) {
-        console.log(`[health-checker] ${id}: ${service.status} → ${newStatus}`)
-        service.status = newStatus
-        // Republish with updated status
-        const event = buildServiceEvent(config.secretKey, service)
-        await publishEvent(event, config.publishRelays)
-        indexerEventIds.set(id, event.id)
-      }
-
-      if (shouldDelist(entry)) {
-        console.log(`[health-checker] delisting ${id} (unreachable for 30+ days)`)
-        const eventId = indexerEventIds.get(id)
-        if (eventId) {
-          await deleteEvent(config.secretKey, eventId, config.publishRelays)
+        const newStatus = determineStatus(entry)
+        if (newStatus !== service.status) {
+          console.log(`[health-checker] ${id}: ${service.status} → ${newStatus}`)
+          service.status = newStatus
+          // Republish with updated status
+          const event = buildServiceEvent(config.secretKey, service)
+          const pubResult = await session.publish(event)
+          console.log(`[health-checker] republished ${id}: ${pubResult.accepted} accepted, ${pubResult.failed} failed${describeFailures(pubResult)}`)
+          indexerEventIds.set(id, event.id)
         }
-        indexedServices.delete(id)
-        indexerEventIds.delete(id)
-        store.remove(id)
+
+        if (shouldDelist(entry)) {
+          console.log(`[health-checker] delisting ${id} (unreachable for 30+ days)`)
+          const eventId = indexerEventIds.get(id)
+          if (eventId) {
+            const delResult = await deleteEvent(config.secretKey, eventId, session)
+            console.log(`[health-checker] deleted ${id}: ${delResult.accepted} accepted, ${delResult.failed} failed${describeFailures(delResult)}`)
+          }
+          indexedServices.delete(id)
+          indexerEventIds.delete(id)
+          store.remove(id)
+        }
       }
+    } finally {
+      await session.close()
     }
 
     store.save()

@@ -52,16 +52,18 @@ All config files live in `config/`:
 ```json
 {
   "subscribe": [
-    "wss://relay.damus.io",
-    "wss://nos.lol",
-    "wss://relay.nostr.band"
+    "wss://relay.primal.net",
+    "wss://relay.ditto.pub",
+    "wss://relay.damus.io"
   ],
   "publish": [
-    "wss://relay.damus.io",
-    "wss://nos.lol"
+    "wss://relay.primal.net",
+    "wss://relay.ditto.pub"
   ]
 }
 ```
+
+Put the most reliable relays first: the community suggestion listener holds an open connection to the first five `subscribe` relays.
 
 **`config/seed-urls.json`** — seed URLs for the active prober on startup:
 
@@ -170,7 +172,10 @@ On startup:
 [startup] probe list after registry scan: 102 URLs
 [active-prober] probing 102 URLs...
 [active-prober] published api-example-com (well-known-l402): 3 accepted, 0 failed
+[active-prober] published paid-service-dev (status-402): 2 accepted, 1 failed [wss://relay.example.com: connection failed]
 ```
+
+Each failure names the relay and its reason. A run uses one connection per relay. A relay that refuses the connection is not tried again until the next run.
 
 ---
 
@@ -181,5 +186,5 @@ Once running, the indexer publishes kind 31402 events to configured relays. The 
 To verify your events are published:
 
 ```bash
-npx nak req -k 31402 wss://relay.damus.io | head -20
+npx nak req -k 31402 wss://relay.primal.net | head -20
 ```

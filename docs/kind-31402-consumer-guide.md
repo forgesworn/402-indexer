@@ -168,8 +168,9 @@ Users can submit URLs they believe are paid APIs by publishing a kind 1402 event
 
 402-indexer publishes to the relays in `config/relays.json` (publish array). Common relays carrying kind 31402 events:
 
+- `wss://relay.primal.net`
+- `wss://relay.ditto.pub`
+- `wss://relay.nostr.net`
 - `wss://relay.damus.io`
-- `wss://nos.lol`
-- `wss://relay.nostr.band`
 
 Subscribe to multiple relays and deduplicate by event `id` to maximise coverage.
