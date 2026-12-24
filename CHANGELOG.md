@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 (2026-12-24)
+
+### Bug Fixes
+
+- publish over one connection per relay and log why relays fail (#54)
+
+
+
 ## 0.4.0 (2026-10-12)
 
 ### Features
