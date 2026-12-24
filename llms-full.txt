@@ -96,7 +96,7 @@ Builds a signed kind 31402 Nostr event from a `DiscoveredService`. Sets all stan
 
 ### `relay-publisher.ts`
 
-Signs and publishes events to the configured relay list. Supports NIP-09 deletion for delisting stale services.
+Signs and publishes events to the configured relay list. Supports NIP-09 deletion for delisting stale services. `RelaySession` sends a run of events over one connection per relay, and each failure is reported with the relay and its reason.
 
 ---
 
